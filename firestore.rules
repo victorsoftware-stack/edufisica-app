@@ -1,0 +1,108 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - classes/{classId}: title (string <= 120), grade (string <= 60), date (string <= 30), durationMin (number 1..600), objectives (string <= 600), activities (string <= 1200), ownerId (string <= 128, immutable), ownerName (string <= 100), isPublic (bool), createdAt (string <= 40, immutable)
+// - exercises/{exerciseId}: name (string <= 100), category (string <= 40), durationSec (number 1..3600), difficulty (string <= 30), instructions (string <= 600), ownerId (string <= 128, immutable), isPublic (bool), createdAt (string <= 40, immutable)
+// - attendance/{recordId}: classTitle (string <= 120), studentName (string <= 100), status (string <= 20), grade (number 0..10), notes (string <= 300), date (string <= 30), ownerId (string <= 128, immutable), createdAt (string <= 40, immutable)
+// - routines/{routineId}: title (string <= 120), type (string <= 20), targetRole (string <= 20), exercisesList (string <= 800), weeklyGoal (number 1..30), completedCount (number 0..30), ownerId (string <= 128, immutable), isPublic (bool), createdAt (string <= 40, immutable)
+//
+// Access Matrix:
+// - classes, exercises, attendance, routines:
+//   - get, list, delete: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid)
+//   - create: owner only (isAuthenticated() && request.resource.data.ownerId == request.auth.uid && isValidX(request.resource.data))
+//   - update: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid && isValidX(request.resource.data) && immutable ownerId/createdAt)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidClassPlan(data) {
+      return data.keys().hasAll(['title', 'grade', 'date', 'durationMin', 'ownerId', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['title', 'grade', 'date', 'durationMin', 'objectives', 'activities', 'ownerId', 'ownerName', 'isPublic', 'createdAt'])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && data.grade is string && data.grade.size() > 0 && data.grade.size() <= 60
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 30
+        && data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 600
+        && (!('objectives' in data) || (data.objectives is string && data.objectives.size() <= 600))
+        && (!('activities' in data) || (data.activities is string && data.activities.size() <= 1200))
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100))
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.isPublic is bool
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidExercise(data) {
+      return data.keys().hasAll(['name', 'category', 'durationSec', 'difficulty', 'ownerId', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['name', 'category', 'durationSec', 'difficulty', 'instructions', 'ownerId', 'isPublic', 'createdAt'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 40
+        && data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 3600
+        && data.difficulty is string && data.difficulty.size() > 0 && data.difficulty.size() <= 30
+        && (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 600))
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.isPublic is bool
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll(['classTitle', 'studentName', 'status', 'grade', 'date', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['classTitle', 'studentName', 'status', 'grade', 'notes', 'date', 'ownerId', 'createdAt'])
+        && data.classTitle is string && data.classTitle.size() > 0 && data.classTitle.size() <= 120
+        && data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 100
+        && data.status is string && data.status in ['Presente', 'Tardanza', 'Ausente', 'Excusado']
+        && data.grade is number && data.grade >= 0 && data.grade <= 10
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 30
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidRoutineChallenge(data) {
+      return data.keys().hasAll(['title', 'type', 'targetRole', 'weeklyGoal', 'completedCount', 'ownerId', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['title', 'type', 'targetRole', 'exercisesList', 'weeklyGoal', 'completedCount', 'ownerId', 'isPublic', 'createdAt'])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && data.type is string && data.type in ['reto', 'rutina']
+        && data.targetRole is string && data.targetRole in ['profesor', 'estudiante', 'ambos']
+        && (!('exercisesList' in data) || (data.exercisesList is string && data.exercisesList.size() <= 800))
+        && data.weeklyGoal is number && data.weeklyGoal >= 1 && data.weeklyGoal <= 30
+        && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 30
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.isPublic is bool
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    match /classes/{classId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated() && isValidClassPlan(request.resource.data);
+      allow update: if isDocOwner() && isValidClassPlan(request.resource.data) && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /exercises/{exerciseId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated() && isValidExercise(request.resource.data);
+      allow update: if isDocOwner() && isValidExercise(request.resource.data) && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /attendance/{recordId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated() && isValidAttendanceRecord(request.resource.data);
+      allow update: if isDocOwner() && isValidAttendanceRecord(request.resource.data) && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /routines/{routineId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated() && isValidRoutineChallenge(request.resource.data);
+      allow update: if isDocOwner() && isValidRoutineChallenge(request.resource.data) && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "ClassPlan": {
+      "title": "ClassPlan",
+      "description": "Plan de clase de Educación Física",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "grade": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 30 },
+        "durationMin": { "type": "number" },
+        "objectives": { "type": "string", "maxLength": 600 },
+        "activities": { "type": "string", "maxLength": 1200 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 100 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "grade", "date", "durationMin", "ownerId", "isPublic", "createdAt"]
+    },
+    "Exercise": {
+      "title": "Exercise",
+      "description": "Ejercicio de la biblioteca con temporizador",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 40 },
+        "durationSec": { "type": "number" },
+        "difficulty": { "type": "string", "maxLength": 30 },
+        "instructions": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["name", "category", "durationSec", "difficulty", "ownerId", "isPublic", "createdAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Registro de asistencia y calificación de estudiante",
+      "type": "object",
+      "properties": {
+        "classTitle": { "type": "string", "maxLength": 120 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "maxLength": 20 },
+        "grade": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "date": { "type": "string", "maxLength": 30 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["classTitle", "studentName", "status", "grade", "date", "ownerId", "createdAt"]
+    },
+    "RoutineChallenge": {
+      "title": "RoutineChallenge",
+      "description": "Rutina personalizada o reto semanal",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 20 },
+        "targetRole": { "type": "string", "maxLength": 20 },
+        "exercisesList": { "type": "string", "maxLength": 800 },
+        "weeklyGoal": { "type": "number" },
+        "completedCount": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "type", "targetRole", "weeklyGoal", "completedCount", "ownerId", "isPublic", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/classes/{classId}": {
+      "schema": "ClassPlan",
+      "description": "Planes de clase de Educación Física"
+    },
+    "/exercises/{exerciseId}": {
+      "schema": "Exercise",
+      "description": "Biblioteca de ejercicios con duración"
+    },
+    "/attendance/{recordId}": {
+      "schema": "AttendanceRecord",
+      "description": "Control de asistencia y calificaciones"
+    },
+    "/routines/{routineId}": {
+      "schema": "RoutineChallenge",
+      "description": "Rutinas personalizadas y retos semanales"
+    }
+  }
+}
