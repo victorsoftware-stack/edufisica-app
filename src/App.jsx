@@ -8,10 +8,12 @@ import {
   Dumbbell,
   LogIn,
   LogOut,
+  Moon,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -33,8 +35,15 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
+import {
+  isSafeHttpUrl,
+  validateAttendanceRecord,
+  validateClassPlan,
+  validateExercise,
+  validateRoutineChallenge,
+} from './utils/validation';
 
-const SAMPLE_EXERCISES = [
+export const SAMPLE_EXERCISES = [
   {
     id: 'sample-1',
     name: 'Jumping Jacks (Polichinelas)',
@@ -61,16 +70,39 @@ const SAMPLE_EXERCISES = [
   },
 ];
 
-function formatSeconds(total) {
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
+const NAV_ITEMS = [
+  { id: 'clases', label: 'Clases', Icon: Calendar },
+  { id: 'ejercicios', label: 'Ejercicios', Icon: Dumbbell },
+  { id: 'asistencia', label: 'Asistencia', Icon: ClipboardCheck },
+  { id: 'rutinas', label: 'Retos', Icon: Award },
+];
+
+export function formatSeconds(total) {
+  const safe = Math.max(0, Number(total) || 0);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function getInitialTheme() {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = window.localStorage.getItem('edufisica-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage restriction errors
+  }
+  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
 }
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [role, setRole] = useState('profesor');
   const [tab, setTab] = useState('clases');
+  const [theme, setTheme] = useState(getInitialTheme);
   const [errorMsg, setErrorMsg] = useState('');
   const [authFallbackUrl, setAuthFallbackUrl] = useState('');
 
@@ -119,6 +151,15 @@ export default function App() {
     exercisesList: '',
     weeklyGoal: 3,
   });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem('edufisica-theme', theme);
+    } catch {
+      // Ignore storage restriction errors
+    }
+  }, [theme]);
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -184,6 +225,10 @@ export default function App() {
     return () => clearInterval(id);
   }, [timerRunning, secondsLeft]);
 
+  function toggleTheme() {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }
+
   async function ensureSignedIn() {
     if (auth.currentUser) return auth.currentUser;
     try {
@@ -193,10 +238,11 @@ export default function App() {
     } catch (err) {
       const code = err?.code || '';
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        code === 'auth/unauthorized-domain'
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request' ||
+          code === 'auth/unauthorized-domain') &&
+        isSafeHttpUrl(window.location.href)
       ) {
         setAuthFallbackUrl(window.location.href);
       }
@@ -207,15 +253,19 @@ export default function App() {
 
   async function handleAddClass(e) {
     e.preventDefault();
-    if (!classForm.title.trim()) return;
+    const result = validateClassPlan(classForm);
+    if (!result.valid) {
+      setErrorMsg(result.error);
+      return;
+    }
     const current = await ensureSignedIn();
     if (!current) return;
+    setErrorMsg('');
     try {
       await addDoc(collection(db, 'classes'), {
-        ...classForm,
-        durationMin: Number(classForm.durationMin) || 45,
+        ...result.data,
         ownerId: current.uid,
-        ownerName: current.displayName || 'Profesor',
+        ownerName: (current.displayName || 'Profesor').slice(0, 100),
         isPublic: false,
         createdAt: new Date().toISOString(),
       });
@@ -227,13 +277,17 @@ export default function App() {
 
   async function handleAddExercise(e) {
     e.preventDefault();
-    if (!exerciseForm.name.trim()) return;
+    const result = validateExercise(exerciseForm);
+    if (!result.valid) {
+      setErrorMsg(result.error);
+      return;
+    }
     const current = await ensureSignedIn();
     if (!current) return;
+    setErrorMsg('');
     try {
       await addDoc(collection(db, 'exercises'), {
-        ...exerciseForm,
-        durationSec: Number(exerciseForm.durationSec) || 30,
+        ...result.data,
         ownerId: current.uid,
         isPublic: false,
         createdAt: new Date().toISOString(),
@@ -246,13 +300,17 @@ export default function App() {
 
   async function handleAddAttendance(e) {
     e.preventDefault();
-    if (!attendanceForm.studentName.trim() || !attendanceForm.classTitle.trim()) return;
+    const result = validateAttendanceRecord(attendanceForm);
+    if (!result.valid) {
+      setErrorMsg(result.error);
+      return;
+    }
     const current = await ensureSignedIn();
     if (!current) return;
+    setErrorMsg('');
     try {
       await addDoc(collection(db, 'attendance'), {
-        ...attendanceForm,
-        grade: Number(attendanceForm.grade) || 0,
+        ...result.data,
         ownerId: current.uid,
         createdAt: new Date().toISOString(),
       });
@@ -264,13 +322,17 @@ export default function App() {
 
   async function handleAddRoutine(e) {
     e.preventDefault();
-    if (!routineForm.title.trim()) return;
+    const result = validateRoutineChallenge(routineForm);
+    if (!result.valid) {
+      setErrorMsg(result.error);
+      return;
+    }
     const current = await ensureSignedIn();
     if (!current) return;
+    setErrorMsg('');
     try {
       await addDoc(collection(db, 'routines'), {
-        ...routineForm,
-        weeklyGoal: Number(routineForm.weeklyGoal) || 3,
+        ...result.data,
         completedCount: 0,
         ownerId: current.uid,
         isPublic: false,
@@ -314,7 +376,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-icon">
+          <div className="brand-icon" aria-hidden="true">
             <Activity size={20} />
           </div>
           <div>
@@ -323,11 +385,27 @@ export default function App() {
           </div>
         </div>
 
+        <nav className="desktop-nav" aria-label="Navegación de escritorio">
+          {NAV_ITEMS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`desktop-nav-btn ${tab === id ? 'active' : ''}`}
+              aria-current={tab === id ? 'page' : undefined}
+              onClick={() => setTab(id)}
+            >
+              <Icon size={17} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </nav>
+
         <div className="topbar-actions">
           <div className="role-switch" role="group" aria-label="Seleccionar rol">
             <button
               type="button"
               className={`role-btn ${role === 'profesor' ? 'active' : ''}`}
+              aria-pressed={role === 'profesor'}
               onClick={() => setRole('profesor')}
             >
               Profesor
@@ -335,21 +413,33 @@ export default function App() {
             <button
               type="button"
               className={`role-btn ${role === 'estudiante' ? 'active' : ''}`}
+              aria-pressed={role === 'estudiante'}
               onClick={() => setRole('estudiante')}
             >
               Estudiante
             </button>
           </div>
 
+          <button
+            type="button"
+            className="btn btn-icon-only"
+            onClick={toggleTheme}
+            aria-label={theme === 'light' ? 'Activar modo nocturno' : 'Activar modo diurno'}
+            title={theme === 'light' ? 'Luz nocturna' : 'Luz diurna'}
+          >
+            {theme === 'light' ? <Moon size={17} aria-hidden="true" /> : <Sun size={17} aria-hidden="true" />}
+            <span className="btn-label-hide-xs">{theme === 'light' ? 'Nocturno' : 'Diurno'}</span>
+          </button>
+
           {user ? (
             <button type="button" className="btn" onClick={signOutUser}>
-              <LogOut size={16} />
+              <LogOut size={16} aria-hidden="true" />
               Salir
             </button>
           ) : (
             <button type="button" className="btn btn-primary" onClick={ensureSignedIn}>
-              <LogIn size={16} />
-              Entrar con Google
+              <LogIn size={16} aria-hidden="true" />
+              <span>Entrar</span>
             </button>
           )}
         </div>
@@ -359,7 +449,7 @@ export default function App() {
         {errorMsg && (
           <div className="alert-banner" role="alert">
             {errorMsg}{' '}
-            {authFallbackUrl && (
+            {authFallbackUrl && isSafeHttpUrl(authFallbackUrl) && (
               <a href={authFallbackUrl} target="_blank" rel="noopener noreferrer">
                 Abrir en el navegador para iniciar sesión
               </a>
@@ -378,8 +468,10 @@ export default function App() {
                 <form className="form-grid" onSubmit={handleAddClass}>
                   <div className="form-grid two-col">
                     <div className="field">
-                      <label>Título de la clase</label>
+                      <label htmlFor="class-title">Título de la clase</label>
                       <input
+                        id="class-title"
+                        maxLength={120}
                         value={classForm.title}
                         onChange={(e) => setClassForm({ ...classForm, title: e.target.value })}
                         placeholder="Ej. Resistencia aeróbica y coordinación"
@@ -387,8 +479,10 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
-                      <label>Curso / Grado</label>
+                      <label htmlFor="class-grade">Curso / Grado</label>
                       <input
+                        id="class-grade"
+                        maxLength={60}
                         value={classForm.grade}
                         onChange={(e) => setClassForm({ ...classForm, grade: e.target.value })}
                         placeholder="Ej. 7° B"
@@ -398,8 +492,9 @@ export default function App() {
                   </div>
                   <div className="form-grid two-col">
                     <div className="field">
-                      <label>Fecha</label>
+                      <label htmlFor="class-date">Fecha</label>
                       <input
+                        id="class-date"
                         type="date"
                         value={classForm.date}
                         onChange={(e) => setClassForm({ ...classForm, date: e.target.value })}
@@ -407,11 +502,12 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
-                      <label>Duración (minutos)</label>
+                      <label htmlFor="class-duration">Duración (minutos)</label>
                       <input
+                        id="class-duration"
                         type="number"
-                        min="10"
-                        max="180"
+                        min="1"
+                        max="600"
                         value={classForm.durationMin}
                         onChange={(e) =>
                           setClassForm({ ...classForm, durationMin: e.target.value })
@@ -421,30 +517,34 @@ export default function App() {
                     </div>
                   </div>
                   <div className="field">
-                    <label>Objetivos</label>
+                    <label htmlFor="class-objectives">Objetivos</label>
                     <input
+                      id="class-objectives"
+                      maxLength={600}
                       value={classForm.objectives}
                       onChange={(e) => setClassForm({ ...classForm, objectives: e.target.value })}
                       placeholder="Mejorar coordinación motriz y trabajo en equipo"
                     />
                   </div>
                   <div className="field">
-                    <label>Actividades</label>
+                    <label htmlFor="class-activities">Actividades</label>
                     <textarea
+                      id="class-activities"
                       rows="2"
+                      maxLength={1200}
                       value={classForm.activities}
                       onChange={(e) => setClassForm({ ...classForm, activities: e.target.value })}
                       placeholder="Calentamiento (10 min), circuito de conos (20 min), estiramiento (10 min)"
                     />
                   </div>
                   <button type="submit" className="btn btn-primary">
-                    <Plus size={16} /> Guardar clase
+                    <Plus size={16} aria-hidden="true" /> Guardar clase
                   </button>
                 </form>
               </section>
             )}
 
-            <section className="list-stack">
+            <section className="list-stack grid-two">
               {classes.length === 0 ? (
                 <div className="card">
                   <p className="muted">
@@ -468,9 +568,9 @@ export default function App() {
                           type="button"
                           className="btn btn-danger"
                           onClick={() => handleDelete('classes', c.id)}
-                          aria-label="Eliminar clase"
+                          aria-label={`Eliminar clase ${c.title}`}
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={15} aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -485,13 +585,15 @@ export default function App() {
 
         {tab === 'ejercicios' && (
           <>
-            <section className="timer-box">
+            <section className="timer-box" aria-label="Temporizador de ejercicio">
               <span className="badge badge-accent">{activeExercise.category}</span>
-              <h2 className="card-title" style={{ color: 'white', fontSize: '1.15rem' }}>
+              <h2 className="card-title" style={{ color: '#ffffff', fontSize: '1.2rem' }}>
                 {activeExercise.name}
               </h2>
-              <div className="timer-digits">{formatSeconds(secondsLeft)}</div>
-              <p style={{ margin: 0, fontSize: '0.85rem', opacity: 0.9 }}>
+              <div className="timer-digits" data-testid="timer-display">
+                {formatSeconds(secondsLeft)}
+              </div>
+              <p style={{ margin: 0, fontSize: '0.92rem', opacity: 0.94, maxWidth: '52ch' }}>
                 {activeExercise.instructions}
               </p>
               <div className="timer-controls">
@@ -500,7 +602,7 @@ export default function App() {
                   className="btn btn-accent"
                   onClick={() => setTimerRunning((r) => !r)}
                 >
-                  {timerRunning ? <Pause size={16} /> : <Play size={16} />}
+                  {timerRunning ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
                   {timerRunning ? 'Pausar' : 'Iniciar'}
                 </button>
                 <button
@@ -511,7 +613,7 @@ export default function App() {
                     setSecondsLeft(activeExercise.durationSec || 30);
                   }}
                 >
-                  <RotateCcw size={16} /> Reiniciar
+                  <RotateCcw size={16} aria-hidden="true" /> Reiniciar
                 </button>
               </div>
             </section>
@@ -524,8 +626,10 @@ export default function App() {
                 <form className="form-grid" onSubmit={handleAddExercise}>
                   <div className="form-grid two-col">
                     <div className="field">
-                      <label>Nombre</label>
+                      <label htmlFor="ex-name">Nombre</label>
                       <input
+                        id="ex-name"
+                        maxLength={100}
                         value={exerciseForm.name}
                         onChange={(e) => setExerciseForm({ ...exerciseForm, name: e.target.value })}
                         placeholder="Ej. Sentadillas con salto"
@@ -533,8 +637,9 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
-                      <label>Categoría</label>
+                      <label htmlFor="ex-category">Categoría</label>
                       <select
+                        id="ex-category"
                         value={exerciseForm.category}
                         onChange={(e) =>
                           setExerciseForm({ ...exerciseForm, category: e.target.value })
@@ -549,11 +654,12 @@ export default function App() {
                   </div>
                   <div className="form-grid two-col">
                     <div className="field">
-                      <label>Duración (segundos)</label>
+                      <label htmlFor="ex-duration">Duración (segundos)</label>
                       <input
+                        id="ex-duration"
                         type="number"
-                        min="10"
-                        max="600"
+                        min="1"
+                        max="3600"
                         value={exerciseForm.durationSec}
                         onChange={(e) =>
                           setExerciseForm({ ...exerciseForm, durationSec: e.target.value })
@@ -562,8 +668,9 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
-                      <label>Dificultad</label>
+                      <label htmlFor="ex-difficulty">Dificultad</label>
                       <select
+                        id="ex-difficulty"
                         value={exerciseForm.difficulty}
                         onChange={(e) =>
                           setExerciseForm({ ...exerciseForm, difficulty: e.target.value })
@@ -576,8 +683,10 @@ export default function App() {
                     </div>
                   </div>
                   <div className="field">
-                    <label>Instrucciones</label>
+                    <label htmlFor="ex-instructions">Instrucciones</label>
                     <input
+                      id="ex-instructions"
+                      maxLength={600}
                       value={exerciseForm.instructions}
                       onChange={(e) =>
                         setExerciseForm({ ...exerciseForm, instructions: e.target.value })
@@ -586,13 +695,13 @@ export default function App() {
                     />
                   </div>
                   <button type="submit" className="btn btn-primary">
-                    <Plus size={16} /> Guardar ejercicio
+                    <Plus size={16} aria-hidden="true" /> Guardar ejercicio
                   </button>
                 </form>
               </section>
             )}
 
-            <section className="list-stack">
+            <section className="list-stack grid-two">
               {allExercises.map((ex) => (
                 <article className="card" key={ex.id}>
                   <div className="card-header">
@@ -602,22 +711,22 @@ export default function App() {
                         {ex.category} · {ex.durationSec}s · {ex.difficulty}
                       </p>
                     </div>
-                    <div style={{ display: 'flex', gap: '6px' }}>
+                    <div className="card-actions">
                       <button
                         type="button"
                         className="btn btn-primary"
                         onClick={() => selectExerciseForTimer(ex)}
                       >
-                        <Play size={15} /> Usar
+                        <Play size={15} aria-hidden="true" /> Usar
                       </button>
                       {!String(ex.id).startsWith('sample-') && role === 'profesor' && (
                         <button
                           type="button"
                           className="btn btn-danger"
                           onClick={() => handleDelete('exercises', ex.id)}
-                          aria-label="Eliminar ejercicio"
+                          aria-label={`Eliminar ejercicio ${ex.name}`}
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={15} aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -639,8 +748,10 @@ export default function App() {
                 <form className="form-grid" onSubmit={handleAddAttendance}>
                   <div className="form-grid two-col">
                     <div className="field">
-                      <label>Clase</label>
+                      <label htmlFor="att-class">Clase</label>
                       <input
+                        id="att-class"
+                        maxLength={120}
                         value={attendanceForm.classTitle}
                         onChange={(e) =>
                           setAttendanceForm({ ...attendanceForm, classTitle: e.target.value })
@@ -650,8 +761,10 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
-                      <label>Estudiante</label>
+                      <label htmlFor="att-student">Estudiante</label>
                       <input
+                        id="att-student"
+                        maxLength={100}
                         value={attendanceForm.studentName}
                         onChange={(e) =>
                           setAttendanceForm({ ...attendanceForm, studentName: e.target.value })
@@ -663,8 +776,9 @@ export default function App() {
                   </div>
                   <div className="form-grid two-col">
                     <div className="field">
-                      <label>Estado</label>
+                      <label htmlFor="att-status">Estado</label>
                       <select
+                        id="att-status"
                         value={attendanceForm.status}
                         onChange={(e) =>
                           setAttendanceForm({ ...attendanceForm, status: e.target.value })
@@ -677,8 +791,9 @@ export default function App() {
                       </select>
                     </div>
                     <div className="field">
-                      <label>Calificación (0 - 10)</label>
+                      <label htmlFor="att-grade">Calificación (0 - 10)</label>
                       <input
+                        id="att-grade"
                         type="number"
                         min="0"
                         max="10"
@@ -692,8 +807,10 @@ export default function App() {
                     </div>
                   </div>
                   <div className="field">
-                    <label>Observaciones</label>
+                    <label htmlFor="att-notes">Observaciones</label>
                     <input
+                      id="att-notes"
+                      maxLength={300}
                       value={attendanceForm.notes}
                       onChange={(e) =>
                         setAttendanceForm({ ...attendanceForm, notes: e.target.value })
@@ -702,13 +819,13 @@ export default function App() {
                     />
                   </div>
                   <button type="submit" className="btn btn-primary">
-                    <Plus size={16} /> Guardar registro
+                    <Plus size={16} aria-hidden="true" /> Guardar registro
                   </button>
                 </form>
               </section>
             )}
 
-            <section className="list-stack">
+            <section className="list-stack grid-two">
               {attendance.length === 0 ? (
                 <div className="card">
                   <p className="muted">
@@ -727,7 +844,7 @@ export default function App() {
                           {rec.classTitle} · {rec.date}
                         </p>
                       </div>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <div className="card-actions">
                         <span className="badge">{rec.status}</span>
                         <span className="badge badge-accent">Nota: {rec.grade}</span>
                         {role === 'profesor' && (
@@ -735,9 +852,9 @@ export default function App() {
                             type="button"
                             className="btn btn-danger"
                             onClick={() => handleDelete('attendance', rec.id)}
-                            aria-label="Eliminar registro"
+                            aria-label={`Eliminar asistencia de ${rec.studentName}`}
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={15} aria-hidden="true" />
                           </button>
                         )}
                       </div>
@@ -759,8 +876,10 @@ export default function App() {
               <form className="form-grid" onSubmit={handleAddRoutine}>
                 <div className="form-grid two-col">
                   <div className="field">
-                    <label>Título</label>
+                    <label htmlFor="rt-title">Título</label>
                     <input
+                      id="rt-title"
+                      maxLength={120}
                       value={routineForm.title}
                       onChange={(e) => setRoutineForm({ ...routineForm, title: e.target.value })}
                       placeholder="Ej. Reto 3x por semana de cardio"
@@ -768,8 +887,9 @@ export default function App() {
                     />
                   </div>
                   <div className="field">
-                    <label>Tipo</label>
+                    <label htmlFor="rt-type">Tipo</label>
                     <select
+                      id="rt-type"
                       value={routineForm.type}
                       onChange={(e) => setRoutineForm({ ...routineForm, type: e.target.value })}
                     >
@@ -780,11 +900,12 @@ export default function App() {
                 </div>
                 <div className="form-grid two-col">
                   <div className="field">
-                    <label>Meta semanal (sesiones)</label>
+                    <label htmlFor="rt-goal">Meta semanal (sesiones)</label>
                     <input
+                      id="rt-goal"
                       type="number"
                       min="1"
-                      max="14"
+                      max="30"
                       value={routineForm.weeklyGoal}
                       onChange={(e) =>
                         setRoutineForm({ ...routineForm, weeklyGoal: e.target.value })
@@ -793,8 +914,9 @@ export default function App() {
                     />
                   </div>
                   <div className="field">
-                    <label>Dirigido a</label>
+                    <label htmlFor="rt-target">Dirigido a</label>
                     <select
+                      id="rt-target"
                       value={routineForm.targetRole}
                       onChange={(e) =>
                         setRoutineForm({ ...routineForm, targetRole: e.target.value })
@@ -807,8 +929,10 @@ export default function App() {
                   </div>
                 </div>
                 <div className="field">
-                  <label>Ejercicios incluidos</label>
+                  <label htmlFor="rt-exercises">Ejercicios incluidos</label>
                   <input
+                    id="rt-exercises"
+                    maxLength={800}
                     value={routineForm.exercisesList}
                     onChange={(e) =>
                       setRoutineForm({ ...routineForm, exercisesList: e.target.value })
@@ -817,12 +941,12 @@ export default function App() {
                   />
                 </div>
                 <button type="submit" className="btn btn-primary">
-                  <Plus size={16} /> Guardar rutina / reto
+                  <Plus size={16} aria-hidden="true" /> Guardar rutina / reto
                 </button>
               </form>
             </section>
 
-            <section className="list-stack">
+            <section className="list-stack grid-two">
               {routines.length === 0 ? (
                 <div className="card">
                   <p className="muted">
@@ -847,26 +971,32 @@ export default function App() {
                             {rt.completedCount || 0}/{rt.weeklyGoal} sesiones
                           </p>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px' }}>
+                        <div className="card-actions">
                           <button
                             type="button"
                             className="btn btn-primary"
                             onClick={() => handleIncrementRoutine(rt)}
                           >
-                            <CheckCircle2 size={15} /> +1 Sesión
+                            <CheckCircle2 size={15} aria-hidden="true" /> +1 Sesión
                           </button>
                           <button
                             type="button"
                             className="btn btn-danger"
                             onClick={() => handleDelete('routines', rt.id)}
-                            aria-label="Eliminar rutina"
+                            aria-label={`Eliminar rutina ${rt.title}`}
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={15} aria-hidden="true" />
                           </button>
                         </div>
                       </div>
                       {rt.exercisesList && <p className="muted">{rt.exercisesList}</p>}
-                      <div className="progress-bar">
+                      <div
+                        className="progress-bar"
+                        role="progressbar"
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
                         <div className="progress-fill" style={{ width: `${pct}%` }} />
                       </div>
                     </article>
@@ -878,39 +1008,19 @@ export default function App() {
         )}
       </main>
 
-      <nav className="bottom-nav" aria-label="Navegación principal">
-        <button
-          type="button"
-          className={`nav-item ${tab === 'clases' ? 'active' : ''}`}
-          onClick={() => setTab('clases')}
-        >
-          <Calendar size={20} />
-          Clases
-        </button>
-        <button
-          type="button"
-          className={`nav-item ${tab === 'ejercicios' ? 'active' : ''}`}
-          onClick={() => setTab('ejercicios')}
-        >
-          <Dumbbell size={20} />
-          Ejercicios
-        </button>
-        <button
-          type="button"
-          className={`nav-item ${tab === 'asistencia' ? 'active' : ''}`}
-          onClick={() => setTab('asistencia')}
-        >
-          <ClipboardCheck size={20} />
-          Asistencia
-        </button>
-        <button
-          type="button"
-          className={`nav-item ${tab === 'rutinas' ? 'active' : ''}`}
-          onClick={() => setTab('rutinas')}
-        >
-          <Award size={20} />
-          Retos
-        </button>
+      <nav className="bottom-nav" aria-label="Navegación móvil">
+        {NAV_ITEMS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`nav-item ${tab === id ? 'active' : ''}`}
+            aria-current={tab === id ? 'page' : undefined}
+            onClick={() => setTab(id)}
+          >
+            <Icon size={20} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
       </nav>
     </div>
   );

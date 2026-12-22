@@ -1,0 +1,59 @@
+name: CI — EduFísica (Integración, Funcionalidad y OWASP Top 10)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-functional-tests:
+    name: Build y Pruebas de Funcionalidad
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify server syntax
+        run: node --check server.js
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Run functional tests
+        run: npm run test:functional
+
+      - name: Run live integration smoke test
+        run: npm run test:integration
+
+  owasp-top10-security:
+    name: Pruebas de Seguridad OWASP Top 10
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run OWASP Top 10 test suite
+        run: npm run test:owasp
+
+      - name: Audit production dependencies (high/critical)
+        run: npm audit --omit=dev --audit-level=high
